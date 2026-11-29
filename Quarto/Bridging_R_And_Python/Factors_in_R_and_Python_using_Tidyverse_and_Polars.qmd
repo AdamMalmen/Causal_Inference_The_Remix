@@ -40,7 +40,7 @@ data <- list(
 # write_sav(gss, "Data/R4DS/gss.sav") # we export to sav in order to use haven
 ```
 
-## Importation:
+## Import data:
 
 One thing to start of with is that we need to be specific when we have categorical data. Check this out
 
@@ -74,15 +74,104 @@ specs <- list(
     import = c(haven::read_sav, readr::read_csv),
     name   = c("gss_haven", "gss_csv")
 )
+
 dat <- pmap(specs, \(data, import, name) import(data)) |> set_names(specs$name)
 list2env(dat, envir = .GlobalEnv)
 ```
 
-Okey... so after all this fancy data importation... check the data!
+But a neet way of doing this is to follow the guide in R4DS: Since the data is in the same folder in our directory we can use `list.files()`:
 
 ```{r}
-gss_haven
-gss_csv
+# 1. List files we want to read:
+paths <- list.files(path = "Data/R4DS", pattern = "^gss\\.(csv|sav)", full.names = TRUE)
+paths <- paths |> set_names(basename)
+
+# 2. Generate a function that reads different formats:
+read_any <- function(path) {
+  ext <- tools::file_ext(path)
+
+  if (ext == "sav") {
+    haven::read_sav(path)
+  } else if (ext == "csv") {
+    readr::read_csv(path)
+  } else {
+    cli::cli_abort("Unknown filetype {.file {path}}")
+  }
+}
+
+# Use switch() for a more lenient approach:
+read_any <- function(path) {
+  switch(
+    tools::file_ext(path), # ext <- tools::file_ext(path)
+    sav = haven::read_sav(path), # if (ext == "sav") {...}
+    csv = readr::read_csv(path), # else if (ext == "csv") {...}
+    cli::cli_abort("Unknown filetype {.file {path}}") # else {...}
+    )
+}
+
+data <- map(paths, \(f) read_any(f))
+list2env(data, envir = .GlobalEnv)
+```
+
+## `haven::as_factor()`:
+
+- Before we move into factors in deepth, we need to check how `haven::as_factor` work and what i gives us at the end.
+
+```{r}
+gss.sav # here the value of the categorical columns are "haven_labelled". Let's see what that means:
+gss.sav |> count(marital) |> 
+  simple_bar(marital)
+```
+
+Okey, so `marital` is not yet a factor! It is stil simply `haven_labelled`! What happens if we turn it into a factor?!
+
+```{r}
+gss.sav |> 
+  mutate(marital = haven::as_factor(marital)) |> 
+  count(marital) |> 
+  simple_bar(marital)
+```
+
+This is a factor column!
+
+- So what are the options in `haven::as_factor()`? Quite a lot actually:
+
+```{r}
+gss.sav |>
+  select(marital) # haven_labelled, i.e., dbl+lb
+
+gss.sav |> 
+  select(marital) |> 
+  mutate(marital = as_factor(marital, levels = "default")) # default - turn value labels into levels, where levels are sorted by value.
+
+gss.sav |> 
+  select(marital) |> 
+  mutate(marital = as_factor(marital, levels = "labels")) # labels - uses only the labels, unlabelled values become NA's
+
+gss.sav |> 
+  select(marital) |> 
+  mutate(marital = as_factor(marital, levels = "values")) # values - uses only the values
+
+gss.sav |> 
+  select(marital) |> 
+  mutate(marital = as_factor(marital, levels = "both")) # both - uses labels, but pastes together the level and the value of the level
+```
+
+- We can also transform all vectors with labels in factors in on simple call:
+
+```{r}
+gss.sav |> 
+  mutate(across(where(is.labelled), \(x) as_factor(x, levels = "both")))
+```
+
+
+## `factors`
+
+Okey... so after all this fancy data importation and wrangling... check the data!
+
+```{r}
+gss.sav
+gss.csv
 ```
 
 Look at how different the frames look. The `csv` have lots of character columns, while the `haven`, or `.sav` file, has something called `haven_labelled` columns, which is both a numeric value and a value label which is attached to the specific value in the cell. 
@@ -90,42 +179,96 @@ Look at how different the frames look. The `csv` have lots of character columns,
 Let's check how this works:
 
 ```{r}
-sub <- gss_csv |> 
-    select(marital) |> 
-    mutate(marital = fct(marital)) # factor levels by how they appear in the column
+# Simple bar plot function
+simple_bar <- function(df, var) {
+  df |>
+    ggplot(aes(x = n, y = {{ var }})) +
+    geom_col() +
+    geom_text(aes(label = n), hjust = -0.1) +
+    scale_x_continuous(
+      expand = c(0, expansion(mult = 0, add = 0.1)),
+      breaks = scales::breaks_pretty()
+    ) +
+    theme_classic()
+}
+
+sub <- gss.csv |>
+  select(marital) |>
+  mutate(marital = fct(marital)) # factor levels by how they appear in the column
 levels(sub$marital)
 
-sub <- gss_haven |> 
-    select(marital) |> 
-    mutate(marital = as_factor(marital)) # Underlying numeric code keept and fixed
+sub |>
+  count(marital) |>
+  simple_bar(marital)
+
+sub <- gss.sav |>
+  select(marital) |>
+  mutate(marital = as_factor(marital)) # Underlying numeric code dictates levels
 levels(sub$marital)
 
-sub <- gss_haven |> 
-    select(marital) |> 
-    mutate(marital = as_factor(marital, levels = "both")) # Keep the numeric code, fixed and visible
+sub |>
+  count(marital) |>
+  simple_bar(marital)
+
+sub <- gss.sav |>
+  select(marital) |>
+  mutate(marital = as_factor(marital, levels = "both")) # Underlying numeric code dictates levels, fixed and visible
 levels(sub$marital)
 
-sub |> count(marital) |> 
-    mutate(marital = str_remove_all(marital, "\\[[^\\]]*\\]")) |> 
-    ggplot(aes(x = n, y = marital)) + geom_col() + theme_classic()
+sub |>
+  count(marital) |>
+  simple_bar(marital)
+
+sub |>
+  count(marital) |>
+  mutate(marital = str_remove_all(marital, "\\[[^\\]]*\\]") |> as_factor()) |>
+  simple_bar(marital)
 ```
 
+Okey, so now we have some grip about how factors work: They take a literal string value in a column and assigns it to a factor level. 
+
+Note here the usage of `dplyr::count()`: This tells us factor levels straight away. We can also modify this call to some advantage. Let's map over all factor columns and use the `.drop = FALSE` argument in order to contain all the levels in a factor and plot the results:
+
 ```{r}
-sub <- gss_haven |>
-  select(marital) |>
-  mutate(
-    marital = {
-      labs <- attr(marital, "labels", exact = TRUE)   # etikett -> kod
-      old  <- labs[["No answer"]]
-      vals <- as.numeric(marital)
-      vals[vals == old] <- 999
-      labs[labs == old] <- 999
-      haven::labelled(vals, labels = labs, label = attr(marital, "label", exact = TRUE))
-    }
-  )
+gss.csv <- gss.csv |> 
+  mutate(across(where(is.character), as_factor))
 
-attr(sub$marital, "labels")
+fct_cols <- gss.csv |> select(where(is.factor)) |> names() |> rlang::syms() |> set_names()
 
-sub <- sub |> mutate(marital = as_factor(marital))
-levels(sub$marital)
+map_count <- map(fct_cols, \(f) {
+  cli::cli_h1("Data: {.file gss.csv}")
+  dat <- gss.csv |> count(!!f, .drop = FALSE)
+  
+  cli::cli_h1("plot: {.value {f}}")
+  p <- simple_bar(dat,!!f)
+
+  print(dat)
+  print(p)
+
+  invisible(list(data = dat, plot = p))
+})
+
+```
+
+This map section use some trix using the `rlang` package, see the quarto for combining purrr and rlang for more info on that.
+
+Now let's dive a little more deeper into how we can work with factors to get the results we want!
+
+### `fct_reorder()`
+
+- `fct_reorder()` works in the following way: `fct_reoder(.f, .x, .fun = median, ..., na.rm = NULL, .default = Inf, .desc = FALSE)`, where we will focus on `.f = ` and `.x = `. Imagine we wrangle and plot the following:
+
+```{r}
+gss.sav |> 
+  mutate(across(where(is.labelled), \(c) as_factor(c, levels = "both")))
+```  
+
+
+
+Can we compute the mean of a factor? no
+
+```{r}
+sub |> summarise(mean_marital = mean(marital, na.rm = TRUE))
+sub |> mutate(marital = as.integer(marital)) |> summarise(mean_marital = mean(marital, na.rm = TRUE))
+sub |> mutate(marital = as.integer(marital))
 ```
