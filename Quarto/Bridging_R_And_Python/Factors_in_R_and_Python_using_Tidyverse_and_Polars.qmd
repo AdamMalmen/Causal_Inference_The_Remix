@@ -23,7 +23,7 @@ execute:
 
 - Factors are the back-bone of categorical data analysis. We will utilize two packages in R, `forcats` and `haven`, combinned with `labelled`. `forcats` is specifically designed for analysing `factors` or `categerical` columns. `haven` is a specific package that we can utilize when we import data from e.g., SPSS or Stata. `labelled` is perticularly useful when we need labels, variable labels and value labels on our factor variables and the value labels. 
 
-- We takle using Python in the main time as well, learning using `Claude`.
+- We takle using Python in the back end, learning using `Claude` and the `polars` cheat-sheet.
 
 ```{r}
 libs <- c("tidyverse", "haven", "labelled", "rlang", "cli")
@@ -113,23 +113,55 @@ data <- map(paths, \(f) read_any(f))
 list2env(data, envir = .GlobalEnv)
 ```
 
+
 ## `haven::as_factor()`:
 
 - Before we move into factors in deepth, we need to check how `haven::as_factor` work and what i gives us at the end.
 
 ```{r}
+# Simple bar plot functions:
+
+# 1. bars on the horizontal axis
+simple_hbar <- function(df, var) {
+  df |>
+    ggplot(aes(x = n, y = {{ var }})) +
+    geom_col() +
+    geom_text(aes(label = n), hjust = -0.1) +
+    scale_x_continuous(
+      expand = c(0, expansion(mult = 0, add = 0.1)),
+      breaks = scales::breaks_pretty()
+    ) +
+    theme_classic()
+}
+
+# 1. bars on the vertical axis
+simple_vbar <- function(df, var) {
+  df |> 
+    ggplot(aes(x = {{ var }}, y = n)) + 
+    geom_col() +
+    geom_text(aes(label = n), vjust = -0.1) + 
+    scale_y_continuous(
+      expand = c(0, expansion(0, 0.1)), 
+      breaks = scales::breaks_pretty()) + 
+    theme_classic()
+}
+
 gss.sav # here the value of the categorical columns are "haven_labelled". Let's see what that means:
-gss.sav |> count(marital) |> 
-  simple_bar(marital)
+gss.sav |> count(marital) |> simple_hbar(marital)
+gss.sav |> count(marital) |> simple_vbar(marital)
+
+# Compare to the csv:
+gss.csv |> count(marital) |> simple_hbar(marital) # This gives the output in a correct style
+gss.csv |> count(marital) |> simple_vbar(marital)
 ```
 
-Okey, so `marital` is not yet a factor! It is stil simply `haven_labelled`! What happens if we turn it into a factor?!
+Okey, so `gss.sav$marital` is not yet a factor! It is stil simply `haven_labelled`! What happens if we turn it into a factor?!
 
 ```{r}
 gss.sav |> 
   mutate(marital = haven::as_factor(marital)) |> 
   count(marital) |> 
-  simple_bar(marital)
+  simple_hbar(marital)
 ```
 
 This is a factor column!
@@ -174,55 +206,72 @@ gss.sav
 gss.csv
 ```
 
-Look at how different the frames look. The `csv` have lots of character columns, while the `haven`, or `.sav` file, has something called `haven_labelled` columns, which is both a numeric value and a value label which is attached to the specific value in the cell. 
+Look at how different the frames look. The `csv` have lots of character columns, while the `haven`, or `.sav` file, has the so-called `haven_labelled` columns, which is both a numeric value and a value label which is attached to the specific value in the cell. 
 
 Let's check how this works:
 
 ```{r}
-# Simple bar plot function
-simple_bar <- function(df, var) {
-  df |>
-    ggplot(aes(x = n, y = {{ var }})) +
-    geom_col() +
-    geom_text(aes(label = n), hjust = -0.1) +
-    scale_x_continuous(
-      expand = c(0, expansion(mult = 0, add = 0.1)),
-      breaks = scales::breaks_pretty()
-    ) +
-    theme_classic()
-}
+sub <- gss.csv |>
+  select(marital)
+levels(sub$marital) # NULL: marital is a character column, not a factor
+
+sub |>
+  count(marital) |>
+  simple_hbar(marital) # character column: bars in alphabetical order
+
+sub |>
+  count(marital) |>
+  simple_vbar(marital) # character column: bars in alphabetical order
 
 sub <- gss.csv |>
   select(marital) |>
-  mutate(marital = fct(marital)) # factor levels by how they appear in the column
+  mutate(marital = fct(marital)) # levels in order of first appearance in the column
 levels(sub$marital)
 
 sub |>
   count(marital) |>
-  simple_bar(marital)
+  simple_hbar(marital) # bars follow the order of first appearance
+
+sub |>
+  count(marital) |>
+  simple_vbar(marital) # bars follow the order of first appearance
 
 sub <- gss.sav |>
   select(marital) |>
-  mutate(marital = as_factor(marital)) # Underlying numeric code dictates levels
+  mutate(marital = as_factor(marital)) # levels are the labels, ordered by the SPSS code (code not visible)
 levels(sub$marital)
 
 sub |>
   count(marital) |>
-  simple_bar(marital)
+  simple_hbar(marital) # bars ordered by SPSS code
+
+sub |>
+  count(marital) |>
+  simple_vbar(marital) # bars ordered by SPSS code
 
 sub <- gss.sav |>
   select(marital) |>
-  mutate(marital = as_factor(marital, levels = "both")) # Underlying numeric code dictates levels, fixed and visible
+  mutate(marital = as_factor(marital, levels = "both")) # levels ordered by SPSS code, code visible in the text: "[1] Married"
 levels(sub$marital)
 
 sub |>
   count(marital) |>
-  simple_bar(marital)
+  simple_hbar(marital) # bars ordered by SPSS code, labels include the code
 
 sub |>
   count(marital) |>
-  mutate(marital = str_remove_all(marital, "\\[[^\\]]*\\]") |> as_factor()) |>
-  simple_bar(marital)
+  simple_vbar(marital) # bars ordered by SPSS code, labels include the code
+
+sub |>
+  count(marital) |>
+  mutate(marital = str_remove_all(marital, "\\[[^\\]]*\\]") |> as_factor()) |> # remove the code from the text; the order from the code is kept
+  simple_hbar(marital)
+
+sub |> 
+  count(marital) |> 
+  mutate(marital = str_remove_all(marital, "\\[[^\\]]*\\]") |> as_factor()) |>  # remove the code from the text; the order from the code is kept
+  simple_vbar(marital)
+
 ```
 
 Okey, so now we have some grip about how factors work: They take a literal string value in a column and assigns it to a factor level. 
@@ -240,17 +289,19 @@ map_count <- map(fct_cols, \(f) {
   dat <- gss.csv |> count(!!f, .drop = FALSE)
   
   cli::cli_h1("plot: {.value {f}}")
-  p <- simple_bar(dat,!!f)
+  ph <- simple_hbar(dat,!!f)
+  pv <- simple_vbar(dat, !!f)
 
   print(dat)
-  print(p)
+  print(ph)
+  print(pv)
 
-  invisible(list(data = dat, plot = p))
+  invisible(list(data = dat, plot_hor = ph, plot_ver = pv))
 })
 
 ```
 
-This map section use some trix using the `rlang` package, see the quarto for combining purrr and rlang for more info on that.
+This map section use some trix using the `rlang` package, see the quarto for combining purrr and rlang for more info on that. Note also the problem with looong labels while ploting the bars on the vertical axis!
 
 Now let's dive a little more deeper into how we can work with factors to get the results we want!
 
@@ -260,10 +311,394 @@ Now let's dive a little more deeper into how we can work with factors to get the
 
 ```{r}
 gss.sav |> 
-  mutate(across(where(is.labelled), \(c) as_factor(c, levels = "both")))
-```  
+  mutate(across(where(is.labelled), \(c) as_factor(c, levels = "both"))) |> 
+  count(relig) |> 
+  mutate(relig = fct_reorder(relig, n)) |> 
+  arrange(relig) |> 
+  simple_hbar(relig)
+```
+
+- `fct_reorder` will reorder the factor in a assending order given the column you provide to reorder by! We can 
+
+- We need to be quite specific for what we mean with by assending order. Let's make this explicit with a vertical and horizontal bar plot for `marital`:
+
+```{r}
+# Bars are plotted in the order of the factor values
+gss.sav |>
+  mutate(marital = as_factor(marital, levels = "both")) |>
+  count(marital) |>
+  print() |>
+  simple_vbar(marital)
+
+gss.sav |>
+  mutate(marital = as_factor(marital, levels = "both")) |>
+  count(marital) |>
+  print() |>
+  simple_hbar(marital)
+
+# after fct_reorder, bars are ploted in a assending order, from left to right - top to bottom
+gss.sav |>
+  mutate(marital = as_factor(marital, levels = "both")) |>
+  count(marital) |>
+  mutate(marital = fct_reorder(marital, n)) |>
+  print() |>
+  simple_vbar(marital)
+
+gss.sav |>
+  mutate(marital = as_factor(marital, levels = "both")) |>
+  count(marital) |>
+  mutate(marital = fct_reorder(marital, n)) |>
+  print() |>
+  simple_hbar(marital)
+
+```
+
+- if we want to see the result of the reordering, we need to `arrange` the factor:
+
+```{r}
+gss.sav |>
+  mutate(marital = as_factor(marital, levels = "both")) |>
+  count(marital) |>
+  mutate(marital = fct_reorder(marital, n)) |>
+  arrange(marital) |>
+  print() |>
+  simple_vbar(marital)
+
+gss.sav |>
+  mutate(marital = as_factor(marital, levels = "both")) |>
+  count(marital) |>
+  mutate(marital = fct_reorder(marital, n)) |>
+  arrange(desc(marital)) |>
+  print() |>
+  simple_vbar(marital)
+```
+
+- Note that the plot order don't change when we call upon `arrange`, the order is set
+
+- But note that `fct_reorder()` always reorders a factor in accending order by default:
+
+```{r}
+gss.sav |> 
+  mutate(marital = as_factor(marital, levels = "both")) |> 
+  count(marital) |> 
+  mutate(marital = fct_reorder(marital, n, .desc = TRUE)) |> 
+  arrange(marital) |> 
+  print() |> 
+  simple_vbar(marital)
+
+gss.sav |> 
+  mutate(marital = as_factor(marital, levels = "both")) |> 
+  count(marital) |> 
+  mutate(marital = fct_reorder(marital, n, .desc = TRUE)) |> 
+  arrange(marital) |> 
+  print() |> 
+  simple_hbar(marital)
+```
+
+- This can be quite confusing, but working with it will help!
+
+### `fct_infreq()` & `fct_rev()`
+
+- We can also use `fct_infreq()` to reorder factors! Note that this reorders a factor in descending order based on frequencies - i.e., by `n`  - which is exactly what we did by hand above!
+
+```{r}
+gss.sav |> 
+  mutate(
+    marital = as_factor(marital, levels = "both") |> fct_infreq()
+    ) |>
+  count(marital) |> 
+  print() |> 
+  simple_vbar(marital)
+
+gss.sav |> 
+  mutate(
+    marital = as_factor(marital, levels = "both") |> fct_infreq()
+  ) |> 
+  count(marital) |> 
+  print() |> 
+  simple_hbar(marital)
+```
+
+- If we want it in an asscending order we need to add `fct_rev()` as well:
+
+```{r}
+gss.sav |> 
+  mutate(
+    marital = as_factor(marital, levels = "both") |> fct_infreq() |> fct_rev()
+  ) |> 
+  count(marital) |> 
+  print() |> 
+  simple_vbar(marital)
+
+gss.sav |> 
+  mutate(
+    marital = as_factor(marital, levels = "both") |> fct_infreq() |> fct_rev()
+  ) |> 
+  count(marital) |> 
+  print() |> 
+  simple_hbar(marital)
+```
+
+### `fct_relevel()`
+
+- `fct_relevel()` relevels a factor level, i.e., changing the order of the levels. Imagine we have this wrangle:
+
+```{r}
+sub <- gss.sav |> 
+  mutate(race = as_factor(race, levels = "both"))
+levels(sub$race)
+```
+
+- Imagine we want `Other` to be the third level, and `Not applicable` the fourth level, then we need to relevel:
+
+```{r}
+sub_1 <- sub |>
+  mutate(
+    race = fct_relevel(race, "[1] Other", after = 3),
+    race = fct_relevel(race, "[4] Not applicable", after = Inf))
+levels(sub_1$race)
+```
+
+### `fct_recode()`:
+
+- Now imagine we want to change, or recode, the factor level. E.g., "Other" should have the value 3, and "Not applicable" should have value 777. Let's recode:
+
+```{r}
+sub_1 <- sub_1 |> 
+  mutate(
+    race = fct_recode(race,
+      "[1] Black"            = "[2] Black",
+      "[2] White"            = "[3] White",
+      "[3] Other"            = "[1] Other",
+      "[777] Not applicable" = "[4] Not applicable"
+    )
+  )
+levels(sub_1$race)
+```
+
+- Alright, let's do a wrangle and visualization now:
+
+```{r}
+sub_1 |> 
+  count(race) |> 
+  simple_vbar(race)
+
+sub_1 |> 
+  count(race, .drop = FALSE) |> 
+  mutate(
+    race = fct_relevel(race, "[3] Other", after = 0L),
+    race = fct_relevel(race, "[777] Not applicable", after = 0L)) |> 
+  print() |> 
+  simple_hbar(race)
+```
+
+- And let's remove the value code:
+
+```{r}
+sub_1 |> 
+  count(race, .drop = FALSE) |> 
+  mutate(
+    race = str_remove_all(race, "\\[[^\\]]*] ") |> as_factor(),
+    race = fct_relevel(race, "Other", after = 0L),
+    race = fct_relevel(race, "Not applicable", after = 0L)
+  ) |> 
+  print() |> 
+  simple_hbar(race)
+```
+
+- And if we use only the labels:
+
+```{r}
+gss.sav |> 
+  select(race) |> 
+  mutate(race = as_factor(race)) |> 
+  count(race, .drop = FALSE) |> 
+  mutate(
+    race = fct_relevel(race, "Other", after = 0L),
+    race = fct_relevel(race, "Not applicable", after = 0L)
+    ) |> 
+  print() |> 
+  simple_hbar(race)
+```
+
+- Say we want to bunch a couple of levels into one:
+
+```{r}
+gss.sav |> 
+  mutate(
+    race = as_factor(race),
+    race = fct_recode(race, 
+    "Other/Not applicable" = "Other",
+    "Other/Not applicable" = "Not applicable"
+    )
+  ) |> 
+    count(race, .drop = FALSE) |> 
+    print() |> 
+    simple_hbar(race)
+```
+
+### `fct_collapse()` & `fct_lump*()`-family:
+
+- We can also collapse levels of factors into different levels. `fct_collapse()` is a useful variant of `fct_recode()`. Say we want to recode the income column to hold less specific levels:
+
+```{r}
+gss.sav |>
+  mutate(rincome = as_factor(rincome, levels = "both")) |>
+  count(rincome, .drop = FALSE)
+
+income <- gss.sav |>
+  mutate(
+    rincome = as_factor(rincome, levels = "both"),
+    rincome = fct_collapse(
+      rincome,
+      "[1] $10 000 or more" = c(
+        "[7] $10000 - 14999",
+        "[6] $15000 - 19999",
+        "[5] $20000 - 24999",
+        "[4] $25000 or more"
+      ),
+      "[2] $9999 or less" = c(
+        "[8] $8000 to 9999",
+        "[9] $7000 to 7999",
+        "[10] $6000 to 6999",
+        "[11] $5000 to 5999",
+        "[12] $4000 to 4999",
+        "[13] $3000 to 3999",
+        "[14] $1000 to 2999",
+        "[15] Lt $1000"
+      ),
+      "[777] No answer/Refused" = c("[1] No answer", "[3] Refused"),
+      "[888] Not applicable" = "[16] Not applicable",
+      "[999] Don't know" = "[2] Don't know"
+    ),
+    rincome = fct_relevel(rincome, "[1] $10 000 or more", after = 0L),
+    rincome = fct_relevel(rincome, "[2] $9999 or less", after = 1L),
+    rincome = fct_relevel(rincome, "[999] Don't know", after = Inf)
+  )
+
+income |>
+  count(rincome, .drop = FALSE) |>
+  print() |>
+  simple_hbar(rincome)
+
+# Clean up:
+income |>
+  count(rincome, .drop = FALSE) |>
+  mutate(rincome = fct_rev(rincome)) |>
+  print() |>
+  simple_hbar(rincome)
+
+# Clean labels:
+income |>
+  count(rincome, .drop = FALSE) |>
+  mutate(
+    rincome = str_remove_all(rincome, "\\[[^\\]]*] ") |> fct_rev(),
+    rincome = fct_relevel(
+      rincome,
+      c("Don't know", "Not applicable", "No answer/Refused"),
+      after = 0L
+    )
+  ) |>
+  print() |>
+  simple_hbar(rincome)
+```
+
+- And we could use `fct_lump_n()` to lump into other:
+
+```{r}
+income |> 
+  mutate(
+    rincome = fct_lump_n(rincome, 3) # 3 distinct groups, the rest go into "Other"
+  ) |> 
+  count(rincome, .drop = FALSE)
+```
+
+## Kaggle: Airline Satisfaction:
+
+Now, let's look at a data set not from R4DS but from Kaggle: Airline satisfaction. This is a nice survey data set containing some more collumns such that we can up our visualization game a bit!
+
+```{r}
+files <- list(
+  airline_sat = "Data/R4DS/test.csv"
+)
+data <- map(files, read_csv)
+list2env(data, envir = .GlobalEnv)
+
+airline_sat <- airline_sat |> 
+  mutate(across(where(is.character), \(x) as_factor(x)))
+```
+
+```{r}
+factor_cols <- airline_sat |> select(where(is.factor)) |> colnames() |> set_names()
+map(factor_cols, \(x) levels(airline_sat$x))
+
+levels(airline_sat$satisfaction)
+```
+
+Okey, so we have the data at hand, and we have generated factor levels where a column is a character column. Let's first generate some different plotting functions and tibble functions such that we can analyze this data:
+
+#### Vector functions:
+
+```{r}
+is_dunno <- function(x) {
+  if_else(str_detect(x, "Don't know"), TRUE, FALSE)
+}
+
+is_NA_Code <- function(x) {
+  str_detect(x, "^\\[(777|888|999)\\]")
+}
+
+airline_sat |> 
+  mutate(Gender = is_dunno(Gender), .keep = "used")
+
+```
+
+#### Data frame functions:
+
+```{r}
 
 
+
+prep_factor_data <- function(df, var) {
+
+  q_label <- labelled::var_label(dplyr::pull(df, {{ var }})) %||% NA_character_
+
+
+df |> 
+  count({{ var }}, .drop = FALSE) |> 
+  mutate(
+    q_label = q_label,
+    is_duno = is_dunno({{ var }}),
+    is_NA   = is_NA_Code({{ var}}),
+    NA_n    = if_else(is_NA, n, NA),
+    valid_n = if_else(!is_NA, n, NA),
+    total_n = sum(n),
+    total_valid_n = sum(valid_n, na.rm = TRUE),
+    prop    = n / sum(n),
+    valid_prop = if_else(!is_NA, (valid_n / sum(valid_n, na.rm = TRUE)), NA),
+    NA_prop = if_else(is_NA, (NA_n / sum(NA_n, na.rm = TRUE)), NA),
+    total_prop = sum(prop)
+  )
+}
+
+gss.sav |> mutate(across(where(is.labelled), as_factor)) |> prep_factor_data(race)
+income |> prep_factor_data(rincome)
+```
+
+#### Visualization functions:
+```{r}
+gen_horizontal_bar <- function(df, var, prop = TRUE) {
+
+  # Labels:
+  var_lbs <- rlang::as_label(enquo(var)) |> str_to_title() |> str_remove_all("_", " ")
+
+
+
+}
+```
+
+
+## Numerical calculations of factors:
 
 Can we compute the mean of a factor? no
 
@@ -271,4 +706,32 @@ Can we compute the mean of a factor? no
 sub |> summarise(mean_marital = mean(marital, na.rm = TRUE))
 sub |> mutate(marital = as.integer(marital)) |> summarise(mean_marital = mean(marital, na.rm = TRUE))
 sub |> mutate(marital = as.integer(marital))
+```
+
+
+
+
+## factors using `polars``
+
+```{python}
+import polars as pl
+import pandas as pd
+import polars.selectors as cs
+import pyreadstat # python equivalent of haven
+```
+
+- For our `polars` data frame we use something a bit more simple:
+
+```{python}
+gss_csv_pl = pl.read_csv("Data/R4DS/gss.csv", null_values="NA")
+pdf, meta = pyreadstat.read_sav("Data/R4DS/gss.sav")
+gss_sav = pl.from_pandas(pdf)
+
+meta.column_names_to_labels
+meta.variable_value_labels
+
+gss_sav, meta = pyreadstat.read_sav("Data/R4DS/gss.sav", output_format="polars")
+gss_sav, meta = pyreadstat.read_sav(
+    "Data/R4DS/gss.sav", apply_value_formats=True, output_format="polars"
+)
 ```
