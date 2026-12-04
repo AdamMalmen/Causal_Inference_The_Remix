@@ -88,11 +88,11 @@ paths <- paths |> set_names(basename)
 
 # 2. Generate a function that reads different formats:
 read_any <- function(path) {
-  ext <- tools::file_ext(path)
+  format <- tools::file_ext(path)
 
-  if (ext == "sav") {
+  if (format == "sav") {
     haven::read_sav(path)
-  } else if (ext == "csv") {
+  } else if (format == "csv") {
     readr::read_csv(path)
   } else {
     cli::cli_abort("Unknown filetype {.file {path}}")
@@ -112,6 +112,7 @@ read_any <- function(path) {
 data <- map(paths, \(f) read_any(f))
 list2env(data, envir = .GlobalEnv)
 ```
+
 
 
 ## `haven::as_factor()`:
@@ -648,40 +649,58 @@ is_NA_Code <- function(x) {
   str_detect(x, "^\\[(777|888|999)\\]")
 }
 
-airline_sat |> 
-  mutate(Gender = is_dunno(Gender), .keep = "used")
+# airline_sat |> 
+#   mutate(Gender = is_dunno(Gender), .keep = "used")
 
 ```
 
 #### Data frame functions:
 
 ```{r}
-
-
-
 prep_factor_data <- function(df, var) {
 
+  # Var name:
+  var_name <- rlang::englue("{{ var }}")
+
+  # Extract question label:
   q_label <- labelled::var_label(dplyr::pull(df, {{ var }})) %||% NA_character_
 
+  # Colors:
+  bar_color <- "steelblue"
+  NA_color <- "grey40"
 
-df |> 
-  count({{ var }}, .drop = FALSE) |> 
-  mutate(
-    q_label = q_label,
-    is_duno = is_dunno({{ var }}),
-    is_NA   = is_NA_Code({{ var}}),
-    NA_n    = if_else(is_NA, n, NA),
-    valid_n = if_else(!is_NA, n, NA),
-    total_n = sum(n),
-    total_valid_n = sum(valid_n, na.rm = TRUE),
-    prop    = n / sum(n),
-    valid_prop = if_else(!is_NA, (valid_n / sum(valid_n, na.rm = TRUE)), NA),
-    NA_prop = if_else(is_NA, (NA_n / sum(NA_n, na.rm = TRUE)), NA),
-    total_prop = sum(prop)
-  )
+  # Prep a small tibble:
+  cli::cli_h1("Column: {.field {var_name}}")
+
+  tib <- df |>
+    count({{ var }}, .drop = FALSE) |>
+    mutate(
+      q_label = .env$q_label,
+      is_dunno = is_dunno({{ var }}),
+      is_NA = is_NA_Code({{ var }}),
+      NA_n = if_else(is_NA, n, NA),
+      valid_n = if_else(!is_NA, n, NA),
+      total_n = sum(n),
+      total_valid_n = sum(valid_n, na.rm = TRUE),
+      prop = n / total_n,
+      valid_prop = valid_n / total_valid_n,
+      NA_prop = NA_n / total_n,
+      position_in_scale = if_else(is_NA, NA_integer_, cumsum(!is_NA)),
+      position_in_scale_2 = parse_number(as.character({{ var }})),
+      mean = weighted.mean(
+        as.numeric({{ var }}),
+        coalesce(valid_n, 0L),
+        na.rm = TRUE
+      ),
+      color_palet = if_else(!is_NA, bar_color, NA_color)
+    )
+
+  list(data = tib)
 }
 
-gss.sav |> mutate(across(where(is.labelled), as_factor)) |> prep_factor_data(race)
+gss.sav |>
+  mutate(across(where(is.labelled), as_factor)) |>
+  prep_factor_data(race)
 income |> prep_factor_data(rincome)
 ```
 
@@ -711,7 +730,7 @@ sub |> mutate(marital = as.integer(marital))
 
 
 
-## factors using `polars``
+## factors using `polars`
 
 ```{python}
 import polars as pl
