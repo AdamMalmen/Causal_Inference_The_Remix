@@ -649,16 +649,22 @@ is_NA_Code <- function(x) {
   str_detect(x, "^\\[(777|888|999)\\]")
 }
 
-# airline_sat |> 
-#   mutate(Gender = is_dunno(Gender), .keep = "used")
+is_mcq <- function(x) {
+  case_when(
+    str_detect(x, "^\\[[01]\\] (Selected|Not selected)") ~ "MCQ",
+    str_detect(x, "^\\[") ~ "Categorical",
+    .default = "Continuous or Open-End"
+  )
+}
 
+# airline_sat |>
+#   mutate(Gender = is_dunno(Gender), .keep = "used")
 ```
 
 #### Data frame functions:
 
 ```{r}
 prep_factor_data <- function(df, var) {
-
   # Var name:
   var_name <- rlang::englue("{{ var }}")
 
@@ -672,50 +678,152 @@ prep_factor_data <- function(df, var) {
   # Prep a small tibble:
   cli::cli_h1("Column: {.field {var_name}}")
 
-  tib <- df |>
+  df |>
     count({{ var }}, .drop = FALSE) |>
     mutate(
-      q_label = .env$q_label,
+      question = var_name,
+      question_label = q_label,
+      answer_label = {{ var }},
+      answer_code = parse_number(as.character({{ var }})) |> as.integer(),
       is_dunno = is_dunno({{ var }}),
       is_NA = is_NA_Code({{ var }}),
-      NA_n = if_else(is_NA, n, NA),
+      category = is_mcq(answer_label),
+      position_in_scale = if_else(is_NA, NA_integer_, cumsum(!is_NA)),
       valid_n = if_else(!is_NA, n, NA),
+      NA_n = if_else(is_NA, n, NA),
       total_n = sum(n),
       total_valid_n = sum(valid_n, na.rm = TRUE),
       prop = n / total_n,
       valid_prop = valid_n / total_valid_n,
       NA_prop = NA_n / total_n,
-      position_in_scale = if_else(is_NA, NA_integer_, cumsum(!is_NA)),
-      position_in_scale_2 = parse_number(as.character({{ var }})),
       mean = weighted.mean(
         as.numeric({{ var }}),
         coalesce(valid_n, 0L),
         na.rm = TRUE
       ),
+      mean_2 = sum(valid_n * answer_code, na.rm = TRUE) /
+        sum(valid_n, na.rm = TRUE),
       color_palet = if_else(!is_NA, bar_color, NA_color)
-    )
-
-  list(data = tib)
+    ) |>
+    select(n:color_palet) |>
+    relocate(n, .before = valid_n)
 }
 
-gss.sav |>
-  mutate(across(where(is.labelled), as_factor)) |>
-  prep_factor_data(race)
 income |> prep_factor_data(rincome)
 ```
 
 #### Visualization functions:
 ```{r}
-gen_horizontal_bar <- function(df, var, prop = TRUE) {
-
+gen_horizontal_bar <- function(data, var) {
   # Labels:
-  var_lbs <- rlang::as_label(enquo(var)) |> str_to_title() |> str_remove_all("_", " ")
+  var_lbs <- rlang::as_label(enquo(var)) |>
+    str_to_title() |>
+    str_replace_all("_", " ")
 
+  max_n <- max(data$n)
 
+  data <- data |>
+    mutate(answer_label = str_remove(answer_label, "^\\[[^\\]]*\\]\\s*") |> fct_inorder())
+    
 
+  y_lim <- data |> group_by(question) |> nrow()
+
+  plot <- data |>
+    ggplot(aes(x = n, y = fct_rev(answer_label), fill = color_palet)) +
+    geom_col() +
+    geom_text(aes(label = n), hjust = -0.1, vjust = 0.5) +
+    scale_y_discrete() +
+    scale_fill_identity() +
+    scale_x_continuous(
+      # labels = scales::comma,
+      expand = expansion(mult = 0, add = 0.1),
+      limits = c(0, max_n * 1.15),
+      breaks = scales::breaks_pretty(),
+      guide = guide_axis(cap = "both")
+    ) +
+    theme_classic()
+
+  list(data = data, plot = plot, y_lim = y_lim)
 }
+t <- income |> prep_factor_data(rincome) |> gen_horizontal_bar(rincome)
+income |> prep_factor_data(rincome) |> gen_horizontal_bar(rincome)
 ```
 
+```{r}
+cols <- dat_raw |>
+  select(where(is.factor)) |>
+  colnames() |>
+  rlang::syms() |>
+  set_names()
+test <- map(cols, \(c) {
+  res <- dat_raw |> prep_factor_data(!!c)
+  print(res)
+  res
+}) |>
+  list_rbind()
+
+output_per_question <- test |> split(~question)
+writexl::write_xlsx(output_per_question, "Data/R4DS/TEST.xlsx")
+
+output_per_question <- test |> nest(.by = "question") |> deframe()
+writexl::write_xlsx(output_per_question, "Data/R4DS/TEST.xlsx")
+
+cols |>
+  map(\(x) {
+    test |>
+      filter(question == x, category == "Categorical", !is.na(answer_label)) |>
+      gen_horizontal_bar(!!x)
+  })
+
+dat_raw |>
+  drop_na(Q13_education) |>
+  count(Q13_education, .drop = FALSE) |>
+  mutate(
+    prop = n / sum(n),
+    color_pal = case_when(
+      as.character(Q13_education) %in%
+        c("[777] Don't want to answer", "[999] Don't know") ~ "grey40",
+      .default = "steelblue"
+    )
+  )
+
+qlab <- labelled::var_label(dat_raw$Q13_education)
+
+dat_raw |>
+  drop_na(Q13_education) |>
+  count(Q13_education, .drop = FALSE) |>
+  mutate(
+    prop = n / sum(n),
+    color_pal = case_when(
+      as.character(Q13_education) == "[777] Don't want to answer" ~ "grey40",
+      as.character(Q13_education) == "[999] Don't know" ~ "grey40",
+      .default = "steelblue"
+    ),
+    Q13_education = fct_relabel(Q13_education, \(x) {
+      str_remove(x, "^\\[[^\\]]*\\]\\s*")
+    })
+  ) |>
+  ggplot(aes(x = prop, y = fct_rev(Q13_education), fill = color_pal)) +
+  geom_text(
+    aes(label = scales::percent(prop, accuracy = 1)),
+    vjust = 0.5,
+    hjust = -0.1
+  ) +
+  geom_col() +
+  labs(
+    title = qlab,
+    x = NULL,
+    y = NULL
+  ) +
+  scale_fill_identity() +
+  scale_x_continuous(
+    labels = scales::percent,
+    expand = expansion(mult = 0, add = 0.0),
+    limits = c(0, 0.35),
+    breaks = scales::breaks_pretty()
+  ) +
+  theme_classic()
+```
 
 ## Numerical calculations of factors:
 
