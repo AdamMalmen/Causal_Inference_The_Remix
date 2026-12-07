@@ -703,6 +703,7 @@ prep_factor_data <- function(df, var) {
       ),
       mean_2 = sum(valid_n * answer_code, na.rm = TRUE) /
         sum(valid_n, na.rm = TRUE),
+      median = median(rep(answer_code, coalesce(valid_n, 0L))),
       color_palet = if_else(!is_NA, bar_color, NA_color)
     ) |>
     select(n:color_palet) |>
@@ -775,17 +776,119 @@ cols |>
       gen_horizontal_bar(!!x)
   })
 
+qlabel <- labelled::var_label(dat_raw$Q14_income) %||% "Income"
+
 dat_raw |>
-  drop_na(Q13_education) |>
-  count(Q13_education, .drop = FALSE) |>
-  mutate(
-    prop = n / sum(n),
-    color_pal = case_when(
-      as.character(Q13_education) %in%
-        c("[777] Don't want to answer", "[999] Don't know") ~ "grey40",
-      .default = "steelblue"
+  drop_na(Q14_income) |>
+  ggplot(aes(x = Q14_income)) +
+  geom_histogram(
+    binwidth = 2000,
+    boundary = 0,
+    fill = "steelblue",
+    colour = "white"
+  ) +
+  scale_x_continuous(
+    labels = scales::label_dollar(scale_cut = scales::cut_short_scale()),
+    breaks = scales::breaks_pretty(n = 8),
+    expand = expansion(mult = c(0, 0.1))
+  ) +
+  scale_y_continuous(
+    labels = scales::label_comma(),
+    expand = expansion(mult = c(0, 0.1))
+  ) +
+  labs(
+    x = str_wrap(qlabel, 50),
+    y = "Number of respondents"
+  ) +
+  theme_classic()
+
+gen_hist <- function(data, var, log_it = FALSE) {
+  qlabel <- labelled::var_label(dplyr::pull(data, {{ var }})) %||%
+    rlang::englue("{{ var }}")
+
+  data <- data |>
+    drop_na({{ var }})
+
+  if (log_it) {
+    data <- data |> filter({{ var }} > 0) # log10 klarar inte 0 eller negativa tal
+  }
+
+  p <- data |>
+    ggplot(aes(x = {{ var }})) +
+    geom_histogram(
+      binwidth = if (log_it) NULL else 2000,
+      bins = if (log_it) 10 else NULL,
+      boundary = if (log_it) NULL else 0,
+      fill = "steelblue",
+      colour = "white"
     )
-  )
+
+  p <- p +
+    (if (log_it) {
+      scale_x_log10(
+        labels = scales::label_dollar(scale_cut = scales::cut_short_scale()),
+        expand = expansion(mult = c(0, 0.1))
+      )
+    } else {
+      scale_x_continuous(
+        labels = scales::label_dollar(scale_cut = scales::cut_short_scale()),
+        breaks = scales::breaks_pretty(n = 8),
+        expand = expansion(mult = c(0, 0.1))
+      )
+    }) +
+    scale_y_continuous(
+      labels = scales::label_comma(),
+      expand = expansion(mult = c(0, 0.1))
+    ) +
+    labs(
+      x = str_wrap(
+        glue::glue("{qlabel}{if (log_it) ' (log scale)' else ''}"),
+        50
+      ),
+      y = "Number of respondents"
+    ) +
+    theme_classic()
+
+  p
+}
+
+dat_raw |> gen_hist(Q14_income, log_it = TRUE)
+
+hist_bins <- function(data, var, bins = c(5, 10, 15, 20, 25)) {
+  data <- drop_na(data, {{ var }})
+  x_rng <- range(pull(data, {{ var }}))
+
+  plots <- map(bins, \(b) {
+    binw <- diff(x_rng) / b # stapelbredd för just denna ruta
+
+    ggplot(data, aes(x = {{ var }})) +
+      geom_histogram(
+        binwidth = binw,
+        boundary = x_rng[1],
+        fill = "steelblue",
+        colour = "white"
+      ) +
+      geom_density(
+        aes(y = after_stat(count * binw)), # densitet omräknad till antal per stapel
+        colour = "firebrick",
+        linewidth = 0.8
+      ) +
+      scale_y_continuous(
+        labels = scales::label_comma(),
+        expand = expansion(mult = c(0, 0.05))
+      ) +
+      coord_cartesian(xlim = x_rng) +
+      labs(title = paste(b, "bins"), x = NULL, y = "Count") +
+      theme_classic()
+  })
+
+  patchwork::wrap_plots(plots, ncol = 3)
+}
+
+dat_raw |> hist_bins(Q14_income)
+
+dat_raw |> hist_to_density(Q14_income)
+
 
 qlab <- labelled::var_label(dat_raw$Q13_education)
 
